@@ -99,12 +99,6 @@ describe('progress', () => {
     );
   });
 
-  test('addProgress inserts the progress document', async () => {
-    const progress = { email: 'a@test.com', known: [], learning: [], future: [] };
-    await DB.addProgress(progress);
-    expect(mockCollections.progress.insertOne).toHaveBeenCalledWith(progress);
-  });
-
   test('replaceProgress replaces the user\'s document, creating it if missing', async () => {
     const progress = { email: 'a@test.com', curriculumVersion: 1, vocab: {} };
     await DB.replaceProgress(progress);
@@ -119,14 +113,5 @@ describe('progress', () => {
     const update = { $set: { 'vocab.hola': { status: 'practicing' } } };
     await DB.updateProgress('a@test.com', update);
     expect(mockCollections.progress.updateOne).toHaveBeenCalledWith({ email: 'a@test.com' }, update);
-  });
-
-  test('setCurrentLesson sets only the current lesson', async () => {
-    const lesson = { id: 'lesson-1', unitId: 'u01', turnCount: 0 };
-    await DB.setCurrentLesson('a@test.com', lesson);
-    expect(mockCollections.progress.updateOne).toHaveBeenCalledWith(
-      { email: 'a@test.com' },
-      { $set: { currentLesson: lesson } }
-    );
   });
 });

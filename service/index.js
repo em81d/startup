@@ -2,8 +2,16 @@ const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 const express = require('express');
 const uuid = require('uuid');
-const { getStarterProgress } = require('./stubProgress'); // starter word lists for new users
-const { getChatResponse } = require('./chatModel');
+const { getChatResponse, assessTurn } = require('./chatModel');
+const { getSystemPrompt } = require('./chatPrompt');
+const { ensureLesson } = require('./lessonPlanner');
+const {
+  createInitialProgress,
+  isCurrentProgress,
+  applyAssessment,
+  assessmentCandidates,
+  toVocabLists,
+} = require('./progressTracker');
 const DB = require('./database.js');
 const app = express();
 
@@ -78,11 +86,10 @@ const verifyAuth = async (req, res, next) => {
   }
 };
 
-// GetProgress returns the logged-in user's vocab progress
+// GetProgress returns the logged-in user's vocab lists: { known, learning, future }
 apiRouter.get('/progress', verifyAuth, async (req, res) => {
-  const progress = await DB.getProgress(req.user.email);
-  // Fall back to the starter lists for users who signed up before progress was saved
-  res.send(progress || getStarterProgress());
+  const progress = await loadProgress(req.user.email);
+  res.send(toVocabLists(progress));
 });
 
 // GetChat returns the logged-in user's chat messages
@@ -99,13 +106,22 @@ apiRouter.post('/chat', verifyAuth, async (req, res) => {
   }
 
   const email = req.user.email;
-  const history = await DB.getChat(email);
+  const now = new Date();
+  const [history, savedProgress] = await Promise.all([DB.getChat(email), loadProgress(email)]);
 
-  let replyText;
-  try {
-    replyText = await getChatResponse(history, text);
-  } catch (err) {
-    console.error('Chat model error:', err.message);
+  // Keep the current lesson, or start a new one (saved right away so the next message uses it)
+  const { lesson, update: lessonUpdate, progress } = ensureLesson(savedProgress, now);
+  if (lessonUpdate) await DB.updateProgress(email, lessonUpdate);
+
+  // Generate the reply and grade the learner's message at the same time, so grading adds no wait
+  const previousAiText = history.findLast((message) => message.from === 'them')?.text ?? '';
+  const [replyResult, assessmentResult] = await Promise.allSettled([
+    getChatResponse(history, text, getSystemPrompt({ progress, lesson })),
+    assessTurn({ candidates: assessmentCandidates(progress, lesson), previousAiText, userText: text }),
+  ]);
+
+  if (replyResult.status === 'rejected') {
+    console.error('Chat model error:', replyResult.reason?.message);
     res.status(502).send({ msg: 'The chat model is unavailable right now' });
     return;
   }
@@ -113,17 +129,41 @@ apiRouter.post('/chat', verifyAuth, async (req, res) => {
   // Only save the messages once the model has replied, so a failed request
   // doesn't leave an unanswered message in the history
   // The reply's timestamp is 1ms later so sorting by createdAt always puts it after the user's message
-  const now = Date.now();
-  const myMessage = { id: uuid.v4(), from: 'me', text: text, createdAt: new Date(now) };
-  const reply = { id: uuid.v4(), from: 'them', text: replyText, createdAt: new Date(now + 1) };
+  const myMessage = { id: uuid.v4(), from: 'me', text: text, createdAt: now };
+  const reply = { id: uuid.v4(), from: 'them', text: replyResult.value, createdAt: new Date(now.getTime() + 1) };
   await DB.addChatMessages([
     { ...myMessage, email: email },
     { ...reply, email: email },
   ]);
 
+  // Update progress. If grading failed, the turn still counts toward the lesson.
+  // A progress failure shouldn't cost the user their reply, so it's only logged.
+  let assessment = null;
+  if (assessmentResult.status === 'fulfilled') {
+    assessment = assessmentResult.value;
+  } else {
+    console.error('Assessment error:', assessmentResult.reason?.message);
+  }
+  try {
+    await DB.updateProgress(email, applyAssessment(progress, lesson, assessment, now));
+  } catch (err) {
+    console.error('Progress update error:', err.message);
+  }
+
   // Send the messages without the email field, matching what GET /api/chat returns
   res.send([myMessage, reply]);
 });
+
+// Returns the user's progress, creating it if they don't have any yet or still have
+// progress from before the curriculum existed (or from an older curriculum version)
+async function loadProgress(email) {
+  const progress = await DB.getProgress(email);
+  if (isCurrentProgress(progress)) return progress;
+
+  const fresh = createInitialProgress(email);
+  await DB.replaceProgress(fresh);
+  return fresh;
+}
 
 
 async function createUser(email, password) {
@@ -136,8 +176,8 @@ async function createUser(email, password) {
   };
   await DB.addUser(user);
 
-  // Give every new user the starter word lists
-  await DB.addProgress({ email: email, ...getStarterProgress() });
+  // Start every new user at the beginning of the curriculum
+  await DB.replaceProgress(createInitialProgress(email));
 
   return user;
 }

@@ -43,15 +43,22 @@ test('includes the unit and its goals', () => {
 });
 
 test('lists known words, seen words, and practiced grammar', () => {
-  const prompt = getSystemPrompt(setup((p) => {
+  const { progress, lesson } = setup((p) => {
     p.vocab.gracias = record('mastered');
     p.vocab['por-favor'] = record('practicing');
     p.vocab['el-agua'] = record('introduced');
     p.grammar['g-me-llamo'] = record('practicing');
-  }));
+  });
+  const prompt = getSystemPrompt({ progress, lesson: { ...lesson, reviewVocab: [] } });
   expect(prompt).toMatch(/learner knows \(use freely, no gloss needed\): gracias; por favor\./);
   expect(prompt).toContain('seen but not used yet (fine to use, gloss if it helps): el agua (water).');
   expect(prompt).toContain('Grammar the learner has practiced: Introducing yourself: me llamo / te llamas.');
+});
+
+test('review words are listed under the lesson, not repeated in the "seen" list', () => {
+  const prompt = getSystemPrompt(setup((p) => { p.vocab['el-agua'] = record('introduced'); }));
+  expect(prompt).toContain('Review words to recycle naturally (the learner has met these but hasn\'t mastered them): el agua (water).');
+  expect(prompt).not.toContain('seen but not used yet');
 });
 
 test('a brand-new learner is described as a complete beginner and gets the first-lesson welcome', () => {

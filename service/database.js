@@ -65,26 +65,16 @@ function getProgress(email) {
   return progressCollection.findOne({ email: email }, { projection: { _id: 0, email: 0 } });    //projection excludes the id and email fields
 }
 
-// progress: { email, ... }
-// TODO (step 5): index.js still calls this with the old stub lists; switch it to replaceProgress
-async function addProgress(progress) {
-  await progressCollection.insertOne(progress);
-}
-
 // Creates the user's progress, or replaces an old/outdated one.
 // progress: a full document from progressTracker.createInitialProgress
 async function replaceProgress(progress) {
   await progressCollection.replaceOne({ email: progress.email }, progress, { upsert: true });
 }
 
-// update: a MongoDB update object, e.g. from progressTracker.applyAssessment
+// update: a MongoDB update object, from progressTracker.applyAssessment or
+// lessonPlanner.ensureLesson
 async function updateProgress(email, update) {
   await progressCollection.updateOne({ email: email }, update);
-}
-
-// lesson: the lesson plan from the lesson planner
-async function setCurrentLesson(email, lesson) {
-  await progressCollection.updateOne({ email: email }, { $set: { currentLesson: lesson } });
 }
 
 module.exports = {
@@ -96,8 +86,6 @@ module.exports = {
   getChat,
   addChatMessages,
   getProgress,
-  addProgress,
   replaceProgress,
   updateProgress,
-  setCurrentLesson,
 };

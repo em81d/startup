@@ -71,12 +71,21 @@ function isCurrentProgress(progress) {
 //   { aiIntroduced: [vocabId], vocabCorrect: [vocabId], vocabIncorrect: [{ id, note }],
 //     grammarCorrect: [grammarId], grammarIncorrect: [{ id, note }],
 //     userSpanishPct: 0-100, comprehension: 'understood' | 'partial' | 'lost' }
+//   Pass null when grading failed: the turn still counts toward the lesson, but
+//   nothing about words, grammar or recent turns changes.
 // Returns a MongoDB update object ({ $set: {...} }).
 function applyAssessment(progress, lesson, assessment, now = new Date()) {
   const lessonId = lesson?.id ?? null;
   const vocab = { ...progress.vocab };
   const grammar = { ...progress.grammar };
   const changed = { vocab: new Set(), grammar: new Set() };
+  const $set = { updatedAt: now };
+
+  if (lesson && progress.currentLesson?.id === lesson.id) {
+    $set['currentLesson.turnCount'] = (progress.currentLesson.turnCount ?? 0) + 1;
+    $set['currentLesson.lastTurnAt'] = now;
+  }
+  if (!assessment) return { $set };
 
   // The AI used these words, so the learner has now seen them
   for (const id of validIds(assessment.aiIntroduced, getVocab)) {
@@ -100,7 +109,6 @@ function applyAssessment(progress, lesson, assessment, now = new Date()) {
   applyUses(vocab, 'vocab', getVocab, assessment.vocabCorrect, assessment.vocabIncorrect, VOCAB_MASTERY);
   applyUses(grammar, 'grammar', getGrammar, assessment.grammarCorrect, assessment.grammarIncorrect, GRAMMAR_MASTERY);
 
-  const $set = { updatedAt: now };
   for (const id of changed.vocab) $set[`vocab.${id}`] = vocab[id];
   for (const id of changed.grammar) $set[`grammar.${id}`] = grammar[id];
 
@@ -108,11 +116,6 @@ function applyAssessment(progress, lesson, assessment, now = new Date()) {
     ...(progress.recentTurns ?? []),
     { spanishPct: clampPct(assessment.userSpanishPct), comprehension: assessment.comprehension ?? 'understood' },
   ].slice(-RECENT_TURNS_KEPT);
-
-  if (lesson && progress.currentLesson?.id === lesson.id) {
-    $set['currentLesson.turnCount'] = (progress.currentLesson.turnCount ?? 0) + 1;
-    $set['currentLesson.lastTurnAt'] = now;
-  }
 
   // Move on to the next unit if this one is now complete
   const alreadyCompleted = progress.completedUnits.includes(progress.currentUnit);
@@ -204,6 +207,37 @@ function clampPct(pct) {
   return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
 }
 
+// ----- Grading candidates -----
+
+// The words and grammar points the grader should look for in this turn: the lesson's
+// own items, everything in the current unit, and anything the learner is still practicing.
+// Mastered items from earlier units are left out to keep the grading request small.
+// Returns { vocab: [{ id, spanish, forms }], grammar: [{ id, title }] }.
+function assessmentCandidates(progress, lesson) {
+  const unit = getUnit(progress.currentUnit);
+  const notMastered = (map) =>
+    Object.entries(map).filter(([, record]) => record.status !== 'mastered').map(([id]) => id);
+
+  const vocabIds = new Set([
+    ...lesson.newVocab,
+    ...lesson.reviewVocab,
+    ...unit.vocab.map((item) => item.id),
+    ...notMastered(progress.vocab),
+  ]);
+  const grammarIds = new Set([
+    ...(lesson.grammarFocus ? [lesson.grammarFocus] : []),
+    ...unit.grammar.map((point) => point.id),
+    ...notMastered(progress.grammar),
+  ]);
+
+  return {
+    vocab: [...vocabIds].map(getVocab).filter(Boolean)
+      .map((item) => ({ id: item.id, spanish: item.spanish, forms: item.forms ?? [] })),
+    grammar: [...grammarIds].map(getGrammar).filter(Boolean)
+      .map((point) => ({ id: point.id, title: point.title })),
+  };
+}
+
 // ----- Progress page -----
 
 // Returns { known, learning, future } for the Progress page, each as
@@ -234,5 +268,6 @@ module.exports = {
   isCurrentProgress,
   applyAssessment,
   markIntroduced,
+  assessmentCandidates,
   toVocabLists,
 };

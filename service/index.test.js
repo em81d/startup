@@ -39,8 +39,20 @@ jest.mock('./database.js', () => {
       const { email: _e, ...rest } = copy(found);
       return rest;
     }),
-    addProgress: jest.fn(async (progress) => {
+    replaceProgress: jest.fn(async (progress) => {
+      mockDb.progress = mockDb.progress.filter((p) => p.email !== progress.email);
       mockDb.progress.push(copy(progress));
+    }),
+    // Applies { $set } with dotted paths like 'vocab.hola', the way MongoDB does
+    updateProgress: jest.fn(async (email, update) => {
+      const stored = mockDb.progress.find((p) => p.email === email);
+      if (!stored) return;
+      for (const [path, value] of Object.entries(update.$set ?? {})) {
+        const keys = path.split('.');
+        let target = stored;
+        for (const key of keys.slice(0, -1)) target = target[key] ??= {};
+        target[keys.at(-1)] = copy(value);
+      }
     }),
     // test helpers
     __data: mockDb,
@@ -55,14 +67,24 @@ jest.mock('./database.js', () => {
 // uuid v14 is ESM-only, which Jest can't require, so use Node's built-in generator in tests
 jest.mock('uuid', () => ({ v4: () => require('crypto').randomUUID() }));
 
-// Fake chat model: replies instantly instead of calling OpenAI
+// Fake chat model: replies and grades instantly instead of calling OpenAI.
+// By default the grader says the learner used "hola" correctly.
 jest.mock('./chatModel', () => ({
   getChatResponse: jest.fn(async (history, text) => `echo: ${text}`),
+  assessTurn: jest.fn(async () => ({
+    aiIntroduced: [],
+    vocabCorrect: ['hola'],
+    vocabIncorrect: [],
+    grammarCorrect: [],
+    grammarIncorrect: [],
+    userSpanishPct: 100,
+    comprehension: 'understood',
+  })),
 }));
 
 const DB = require('./database.js');
-const { getChatResponse } = require('./chatModel');
-const { getStarterProgress } = require('./stubProgress');
+const { getChatResponse, assessTurn } = require('./chatModel');
+const { CURRICULUM_VERSION, getUnit } = require('./curriculum');
 const app = require('./index');
 
 // Pull the "token=..." part out of the Set-Cookie response header
@@ -96,10 +118,17 @@ describe('auth', () => {
     expect(`token=${stored.token}`).toBe(cookie);
   });
 
-  test('signup seeds the new user with starter progress', async () => {
+  test('signup starts the new user at the beginning of the curriculum', async () => {
     await signUp('a@test.com');
 
-    expect(DB.addProgress).toHaveBeenCalledWith({ email: 'a@test.com', ...getStarterProgress() });
+    expect(DB.__data.progress).toHaveLength(1);
+    expect(DB.__data.progress[0]).toMatchObject({
+      email: 'a@test.com',
+      curriculumVersion: CURRICULUM_VERSION,
+      currentUnit: 'u01',
+      level: 'pre-A1',
+      vocab: {},
+    });
   });
 
   test('signup with an existing email returns 409', async () => {
@@ -164,25 +193,43 @@ describe('progress', () => {
     expect(res.status).toBe(401);
   });
 
-  test('returns the progress saved for the user', async () => {
+  test('a new user has no known or learning words, and the first units as future words', async () => {
     const { cookie } = await signUp('a@test.com');
-    DB.__data.progress[0].known = [{ spanish: 'uno', english: 'one' }];
 
     const res = await request(app).get('/api/progress').set('Cookie', cookie);
 
     expect(res.status).toBe(200);
-    expect(res.body.known).toEqual([{ spanish: 'uno', english: 'one' }]);
+    expect(res.body.known).toEqual([]);
+    expect(res.body.learning).toEqual([]);
+    expect(res.body.future[0]).toEqual({ spanish: 'hola', english: 'hello' });
+    expect(res.body.future).toHaveLength(getUnit('u01').vocab.length + getUnit('u02').vocab.length);
+  });
+
+  test('returns the user\'s words sorted into known and learning', async () => {
+    const { cookie } = await signUp('a@test.com');
+    DB.__data.progress[0].vocab = { gracias: { status: 'mastered' }, hola: { status: 'practicing' } };
+
+    const res = await request(app).get('/api/progress').set('Cookie', cookie);
+
+    expect(res.body.known).toEqual([{ spanish: 'gracias', english: 'thank you' }]);
+    expect(res.body.learning).toEqual([{ spanish: 'hola', english: 'hello' }]);
     expect(res.body.email).toBeUndefined();
   });
 
-  test('falls back to the starter lists when the user has no progress saved', async () => {
+  test('creates fresh progress for a user with none, or with the old stub lists', async () => {
     const { cookie } = await signUp('a@test.com');
+
     DB.__data.progress = []; // like a user who signed up before progress existed
-
-    const res = await request(app).get('/api/progress').set('Cookie', cookie);
-
+    let res = await request(app).get('/api/progress').set('Cookie', cookie);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual(getStarterProgress());
+    expect(res.body.future[0]).toEqual({ spanish: 'hola', english: 'hello' });
+    expect(DB.__data.progress).toHaveLength(1);
+
+    DB.__data.progress = [{ email: 'a@test.com', known: [{ spanish: 'x', english: 'y' }], learning: [], future: [] }];
+    res = await request(app).get('/api/progress').set('Cookie', cookie);
+    expect(res.body.known).toEqual([]);
+    expect(DB.__data.progress).toHaveLength(1);
+    expect(DB.__data.progress[0].curriculumVersion).toBe(CURRICULUM_VERSION);
   });
 });
 
