@@ -115,7 +115,8 @@ function applyAssessment(progress, lesson, assessment, now = new Date()) {
   }
 
   // Move on to the next unit if this one is now complete
-  if (isUnitComplete(progress.currentUnit, vocab, grammar)) {
+  const alreadyCompleted = progress.completedUnits.includes(progress.currentUnit);
+  if (!alreadyCompleted && isUnitComplete(progress.currentUnit, vocab, grammar)) {
     const completedUnits = [...progress.completedUnits, progress.currentUnit];
     const next = getNextUnit(progress.currentUnit);
     $set.completedUnits = completedUnits;

@@ -14,6 +14,7 @@ jest.mock('mongodb', () => {
     insertOne: jest.fn(async () => ({})),
     insertMany: jest.fn(async () => ({})),
     updateOne: jest.fn(async () => ({})),
+    replaceOne: jest.fn(async () => ({})),
   });
   const mockDb = {
     command: jest.fn(async () => ({ ok: 1 })),
@@ -102,5 +103,30 @@ describe('progress', () => {
     const progress = { email: 'a@test.com', known: [], learning: [], future: [] };
     await DB.addProgress(progress);
     expect(mockCollections.progress.insertOne).toHaveBeenCalledWith(progress);
+  });
+
+  test('replaceProgress replaces the user\'s document, creating it if missing', async () => {
+    const progress = { email: 'a@test.com', curriculumVersion: 1, vocab: {} };
+    await DB.replaceProgress(progress);
+    expect(mockCollections.progress.replaceOne).toHaveBeenCalledWith(
+      { email: 'a@test.com' },
+      progress,
+      { upsert: true }
+    );
+  });
+
+  test('updateProgress applies the update to the user\'s document', async () => {
+    const update = { $set: { 'vocab.hola': { status: 'practicing' } } };
+    await DB.updateProgress('a@test.com', update);
+    expect(mockCollections.progress.updateOne).toHaveBeenCalledWith({ email: 'a@test.com' }, update);
+  });
+
+  test('setCurrentLesson sets only the current lesson', async () => {
+    const lesson = { id: 'lesson-1', unitId: 'u01', turnCount: 0 };
+    await DB.setCurrentLesson('a@test.com', lesson);
+    expect(mockCollections.progress.updateOne).toHaveBeenCalledWith(
+      { email: 'a@test.com' },
+      { $set: { currentLesson: lesson } }
+    );
   });
 });
