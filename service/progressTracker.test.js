@@ -10,6 +10,7 @@ const {
   isCurrentProgress,
   applyAssessment,
   markIntroduced,
+  assessmentCandidates,
   toVocabLists,
 } = require('./progressTracker');
 
@@ -182,6 +183,13 @@ describe('applyAssessment: turns and lessons', () => {
     expect(progress.currentLesson).toMatchObject({ id: 'lesson-1', turnCount: 2, lastTurnAt: NOW });
   });
 
+  test('with no assessment (grading failed), only the lesson turn count changes', () => {
+    const progress = freshProgress();
+    const update = applyAssessment(progress, lesson1, null, NOW);
+    expect(Object.keys(update.$set).sort()).toEqual(['currentLesson.lastTurnAt', 'currentLesson.turnCount', 'updatedAt']);
+    expect(applyUpdate(progress, update).currentLesson.turnCount).toBe(1);
+  });
+
   test('does not touch currentLesson if the turn belongs to a different lesson', () => {
     const update = applyAssessment(freshProgress(), lesson2, {}, NOW);
     expect(update.$set).not.toHaveProperty(['currentLesson.turnCount']);
@@ -248,6 +256,31 @@ describe('markIntroduced', () => {
     progress = applyUpdate(progress, update);
     expect(progress.vocab.adios.status).toBe('introduced');
     expect(progress.vocab.hola.status).toBe('practicing');
+  });
+});
+
+describe('assessmentCandidates', () => {
+  test('includes the lesson\'s words, the current unit, and unmastered words from anywhere', () => {
+    const progress = freshProgress();
+    progress.vocab['el-agua'] = { status: 'practicing' };  // later unit, still practicing
+    progress.vocab.hola = { status: 'mastered' };           // current unit, so still included
+    progress.grammar['g-querer-present'] = { status: 'introduced' };
+    const lesson = { newVocab: ['me-llamo'], reviewVocab: ['el-agua'], grammarFocus: 'g-me-llamo' };
+
+    const { vocab, grammar } = assessmentCandidates(progress, lesson);
+    const vocabIds = vocab.map((v) => v.id);
+    expect(vocabIds).toEqual(expect.arrayContaining(['me-llamo', 'el-agua', 'hola', ...getUnit('u01').vocab.map((v) => v.id)]));
+    expect(new Set(vocabIds).size).toBe(vocabIds.length); // no duplicates
+    expect(vocab.find((v) => v.id === 'ser')).toEqual({ id: 'ser', spanish: 'ser', forms: ['soy', 'eres', 'es', 'somos', 'son'] });
+    expect(grammar.map((g) => g.id)).toEqual(expect.arrayContaining(['g-me-llamo', 'g-querer-present']));
+  });
+
+  test('leaves out mastered words from earlier units', () => {
+    const progress = freshProgress();
+    progress.currentUnit = 'u02';
+    progress.vocab.hola = { status: 'mastered' };
+    const { vocab } = assessmentCandidates(progress, { newVocab: [], reviewVocab: [], grammarFocus: null });
+    expect(vocab.map((v) => v.id)).not.toContain('hola');
   });
 });
 

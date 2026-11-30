@@ -294,7 +294,7 @@ describe('chat', () => {
     expect(res.body).toEqual([]);
   });
 
-  test('if the model fails, returns 502 and saves nothing', async () => {
+  test('if the model fails, returns 502 and saves no messages or grading', async () => {
     const { cookie } = await signUp();
     getChatResponse.mockRejectedValueOnce(new Error('OpenAI is down'));
     jest.spyOn(console, 'error').mockImplementation(() => {}); // keep test output quiet
@@ -303,6 +303,103 @@ describe('chat', () => {
 
     expect(res.status).toBe(502);
     expect(DB.__data.chats).toHaveLength(0);
+    expect(DB.__data.progress[0].vocab).toEqual({});
     console.error.mockRestore();
+  });
+});
+
+describe('chat lessons and progress', () => {
+  const progressOf = () => DB.__data.progress[0];
+
+  test('the first message starts a lesson and sends the lesson plan to the model', async () => {
+    const { cookie } = await signUp();
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'hi!' });
+
+    const lesson = progressOf().currentLesson;
+    expect(lesson).toMatchObject({ unitId: 'u01', newVocab: ['hola', 'adios', 'me-llamo', 'como-te-llamas'] });
+
+    const instructions = getChatResponse.mock.calls[0][2];
+    expect(instructions).toContain('THIS LESSON');
+    expect(instructions).toContain('hola (hello)');
+    expect(instructions).toContain('very first lesson');
+  });
+
+  test('the grader gets the learner\'s message, the previous reply and candidate words', async () => {
+    const { cookie } = await signUp();
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'uno' });
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'dos' });
+
+    const firstCall = assessTurn.mock.calls[0][0];
+    expect(firstCall).toMatchObject({ previousAiText: '', userText: 'uno' });
+    expect(firstCall.candidates.vocab.map((v) => v.id)).toContain('hola');
+    expect(firstCall.candidates.grammar.map((g) => g.id)).toContain('g-me-llamo');
+
+    expect(assessTurn.mock.calls[1][0]).toMatchObject({ previousAiText: 'echo: uno', userText: 'dos' });
+  });
+
+  test('a graded turn updates the learner\'s words and the lesson turn count', async () => {
+    const { cookie } = await signUp();
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'hola' });
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'hola otra vez' });
+
+    expect(progressOf().vocab.hola).toMatchObject({ status: 'practicing', correct: 2, streak: 2 });
+    expect(progressOf().currentLesson.turnCount).toBe(2);
+    expect(progressOf().recentTurns).toHaveLength(2);
+
+    // The word now shows on the Progress page
+    const res = await request(app).get('/api/progress').set('Cookie', cookie);
+    expect(res.body.learning).toEqual([{ spanish: 'hola', english: 'hello' }]);
+  });
+
+  test('the same lesson continues across messages', async () => {
+    const { cookie } = await signUp();
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'uno' });
+    const firstLessonId = progressOf().currentLesson.id;
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'dos' });
+
+    expect(progressOf().currentLesson.id).toBe(firstLessonId);
+    expect(getChatResponse.mock.calls[1][2]).toContain('turn 1, stage: warm-up');
+  });
+
+  test('if grading fails, the reply still comes back and the turn still counts', async () => {
+    const { cookie } = await signUp();
+    assessTurn.mockRejectedValueOnce(new Error('bad JSON'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'hola' });
+
+    expect(res.status).toBe(200);
+    expect(res.body[1].text).toBe('echo: hola');
+    expect(DB.__data.chats).toHaveLength(2);
+    expect(progressOf().vocab).toEqual({});
+    expect(progressOf().currentLesson.turnCount).toBe(1);
+    expect(console.error).toHaveBeenCalledWith('Assessment error:', 'bad JSON');
+    console.error.mockRestore();
+  });
+
+  test('if saving progress fails, the reply still comes back', async () => {
+    const { cookie } = await signUp();
+    await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'uno' }); // lesson exists now
+    DB.updateProgress.mockRejectedValueOnce(new Error('Mongo is down'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'dos' });
+
+    expect(res.status).toBe(200);
+    expect(DB.__data.chats).toHaveLength(4);
+    expect(console.error).toHaveBeenCalledWith('Progress update error:', 'Mongo is down');
+    console.error.mockRestore();
+  });
+
+  test('a user with old stub progress gets fresh curriculum progress when they chat', async () => {
+    const { cookie } = await signUp();
+    DB.__data.progress = [{ email: 'a@test.com', known: [], learning: [], future: [] }];
+
+    const res = await request(app).post('/api/chat').set('Cookie', cookie).send({ text: 'hola' });
+
+    expect(res.status).toBe(200);
+    expect(DB.__data.progress).toHaveLength(1);
+    expect(progressOf()).toMatchObject({ curriculumVersion: CURRICULUM_VERSION, currentUnit: 'u01' });
+    expect(progressOf().vocab.hola.status).toBe('practicing');
   });
 });
