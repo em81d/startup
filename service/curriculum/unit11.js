@@ -96,7 +96,7 @@ module.exports = {
       title: 'First day at a new job',
       aiRole: 'a welcoming coworker showing the learner around the office',
       userGoal: 'introduce themselves, ask about coworkers and the boss, and understand the daily schedule',
-      setup: 'Introduce other coworkers and their jobs. Explain when work starts, lunch, and when people go home. Ask the learner simple getting-to-know-you questions in the present tense (¿dónde vives?, ¿cómo vienes al trabajo?), and don't use the past tense.',
+      setup: 'Introduce other coworkers and their jobs. Explain when work starts, lunch, and when people go home. Ask the learner simple getting-to-know-you questions in the present tense (¿dónde vives?, ¿cómo vienes al trabajo?), and avoid the past tense.',
       keyVocab: ['el-companero', 'el-jefe', 'la-oficina', 'la-empresa', 'empezar', 'volver', 'el-ordenador', 'facil', 'dificil'],
       keyGrammar: ['g-stem-change-o-ue-e-i', 'g-trabajar-de-en'],
     },

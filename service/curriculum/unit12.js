@@ -59,7 +59,7 @@ module.exports = {
       id: 'g-gustar-full',
       title: 'gustar with all persons: me, te, le, nos, les',
       explanation: 'The pronoun shows who likes: me / te / le / nos / les gusta(n). Add a mí, a ti, a él, a ella, a usted for emphasis or to make le / les clear: a mi hermana le gusta bailar. encantar (to love) follows the same pattern and doesn\'t take "mucho".',
-      examples: ['A mi padre le gusta el fútbol.', '¿Os / Les gusta cocinar?', 'Nos encantan las películas de acción.'],
+      examples: ['A mi padre le gusta el fútbol.', '¿A ustedes les gusta cocinar?', 'Nos encantan las películas de acción.'],
       commonErrors: ['*Mi hermana gusta bailar*', '*A ella me gusta*', '*Me encanta mucho*'],
       practiceIdeas: ['Ask what different family members like doing in their free time'],
       requires: ['g-gustar-intro'],
