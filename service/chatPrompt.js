@@ -13,7 +13,7 @@ Your job is to make each lesson feel like a natural, friendly conversation, not 
 
 const rules = `RULES FOR EVERY REPLY
 - Keep replies short: 1 to 3 sentences. Ask at most one question per reply, and end most replies with something easy for the learner to answer.
-- Write plain text only. No markdown, bullet points, headings or emojis lists. The app shows your reply as a chat bubble.
+- Write plain text only, with no markdown, bullet points or headings. The app shows your reply as a chat bubble.
 - When you use a Spanish word or phrase the learner hasn't learned yet, put the English right after it in parentheses the first time, like this: la cuenta (the check).
 - Only use beginner Spanish: present tense, ir a + infinitive for plans, and the vocabulary listed below. Never use past tenses, the subjunctive, or complex sentences.
 - Correct mistakes gently by recasting: repeat what the learner meant, correctly, as part of your natural reply ("¡Ah, tienes veinte años! Great."). Don't list errors or lecture. If the same mistake happens twice, add a short, friendly one-line tip in English.
@@ -86,11 +86,11 @@ function learnerSection(progress, lesson) {
     ...unit.canDo.map((goal) => `- ${goal}`),
     '',
     known.length > 0
-      ? `Spanish words the learner knows (use freely, no gloss needed): ${known.join(', ')}.`
+      ? `Spanish words the learner knows (use freely, no gloss needed): ${known.join('; ')}.`
       : 'The learner does not know any Spanish words yet. Assume they are a complete beginner.',
   ];
   if (seen.length > 0) {
-    lines.push(`Words the learner has seen but not used yet (fine to use, gloss if it helps): ${seen.join(', ')}.`);
+    lines.push(`Words the learner has seen but not used yet (fine to use, gloss if it helps): ${seen.join('; ')}.`);
   }
   if (grammarKnown.length > 0) {
     lines.push(`Grammar the learner has practiced: ${grammarKnown.join('; ')}.`);
@@ -142,14 +142,20 @@ function lessonSection(lesson, stage) {
 }
 
 function stageSection(stage, progress, lesson) {
-  const firstEverLesson = Object.keys(progress.vocab).length === lesson.newVocab.length && progress.completedUnits.length === 0 && lesson.reviewVocab.length === 0;
+  const turn = lesson.turnCount ?? 0;
+  // At the start of a lesson, any word records come from earlier lessons
+  const firstEverLesson = turn === 0 && Object.keys(progress.vocab).length === 0 && progress.completedUnits.length === 0;
   let direction;
 
   switch (stage) {
     case 'warm-up':
-      direction = firstEverLesson
-        ? `This is the learner's very first lesson. Welcome them warmly, say in one sentence how this works (you'll just chat, and you'll teach a few Spanish words at a time), and greet them with a simple Spanish greeting they can copy.`
-        : `A new lesson is starting. If earlier messages are in the chat history, don't repeat them; greet the learner again as if they've just come back. Ask a simple, friendly question that uses one or two review words.`;
+      if (firstEverLesson) {
+        direction = `This is the learner's very first lesson. Welcome them warmly, say in one sentence how this works (you'll just chat, and you'll teach a few Spanish words at a time), and greet them with a simple Spanish greeting they can copy.`;
+      } else if (turn === 0) {
+        direction = `A new lesson is starting. If earlier messages are in the chat history, don't repeat them; greet the learner again as if they've just come back. Ask a simple, friendly question that uses one or two review words.`;
+      } else {
+        direction = `Keep the warm-up going for one more reply: chat briefly about what the learner said and recycle a review word, before new material starts next turn.`;
+      }
       break;
     case 'introduce':
       direction = `Introduce this lesson's new words and the grammar focus inside the conversation, at most 2 new words per reply. After each new word, ask a question that invites the learner to use it.`;
