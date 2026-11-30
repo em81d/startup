@@ -16,7 +16,7 @@ module.exports = {
 
   vocab: [
     { id: 'la-casa', spanish: 'la casa', english: 'house, home', pos: 'noun', gender: 'f', forms: ['casa', 'casas', 'en casa'] },
-    { id: 'hay', spanish: 'hay', english: 'there is / there are', pos: 'verb', forms: ['hay', 'no hay', '¿hay…?'] },
+    { id: 'hay', spanish: 'hay', english: 'there is / there are', pos: 'phrase', forms: ['hay', 'no hay', '¿hay…?'] },
     { id: 'estar', spanish: 'estar', english: 'to be (location / state)', pos: 'verb', forms: ['estoy', 'estás', 'está', 'estamos', 'están'] },
     { id: 'donde-esta', spanish: '¿dónde está…? / ¿dónde están…?', english: 'where is…? / where are…?', pos: 'phrase', forms: ['¿dónde está?', '¿dónde están?'] },
     { id: 'el-apartamento', spanish: 'el apartamento / el piso', english: 'apartment', pos: 'noun', gender: 'm', forms: ['apartamento', 'piso', 'departamento'] },

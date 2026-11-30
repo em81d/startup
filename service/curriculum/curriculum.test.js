@@ -65,16 +65,16 @@ describe.each(units.map((u) => [u.id, u]))('%s', (_id, unit) => {
   });
 
   test('vocab items are complete, and verbs list their forms', () => {
+    const problems = [];
     for (const item of unit.vocab) {
-      expect({ id: item.id, spanish: item.spanish }).toEqual({ id: item.id, spanish: expect.any(String) });
-      expect({ id: item.id, english: item.english }).toEqual({ id: item.id, english: expect.any(String) });
-      expect({ id: item.id, pos: item.pos }).toEqual({ id: item.id, pos: expect.any(String) });
-      if (item.pos === 'verb') {
-        expect({ id: item.id, forms: item.forms?.length ?? 0 }).toEqual({ id: item.id, forms: expect.any(Number) });
-        expect(item.forms.length).toBeGreaterThanOrEqual(5);
+      for (const field of ['spanish', 'english', 'pos']) {
+        if (typeof item[field] !== 'string' || !item[field]) problems.push(`${item.id}: missing ${field}`);
       }
-      if (item.forms) expect(Array.isArray(item.forms)).toBe(true);
+      if (item.forms !== undefined && !Array.isArray(item.forms)) problems.push(`${item.id}: forms must be an array`);
+      // Verbs need at least the yo, tú, él, nosotros and ellos present-tense forms
+      if (item.pos === 'verb' && (item.forms?.length ?? 0) < 5) problems.push(`${item.id}: verb needs 5+ forms`);
     }
+    expect(problems).toEqual([]);
   });
 
   test('grammar points are complete', () => {
