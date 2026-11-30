@@ -58,7 +58,7 @@ module.exports = {
       id: 'g-hay',
       title: 'hay: there is / there are',
       explanation: 'hay has one form for singular and plural. Use it with un/una, numbers, or no article: hay una cama, hay dos baños, no hay jardín. Don\'t use it with el/la.',
-      examples: ['En la sala hay un sofá y dos sillas.', '¿Hay ducha en el baño?', 'No hay ascensor.'],
+      examples: ['En la sala hay un sofá y dos sillas.', '¿Hay ducha en el baño?', 'No hay jardín.'],
       commonErrors: ['*Hay el sofá en la sala*', '*Hayn dos baños*'],
       practiceIdeas: ['Ask what there is in each room of the learner\'s home'],
       requires: ['g-articles'],
