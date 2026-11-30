@@ -1,15 +1,173 @@
-// System prompt for the chat model.
-// This is a placeholder: replace basePrompt with the real prompt.
+// Builds the system prompt (instructions) for the chat model.
+//
+// The lesson planner (lessonPlanner.js) decides WHAT to teach. This file turns that
+// plan, plus a snapshot of what the learner knows, into instructions for HOW to
+// talk to them. The prompt is rebuilt for every message.
 
-const basePrompt = `You are a friendly conversation partner in a language-learning app.
-Chat naturally with the user about whatever they want to talk about.
-Keep your replies short (one to three sentences) so the conversation keeps moving.`;
+const { getUnit, getVocab, getGrammar, getScenario, getAllVocab } = require('./curriculum');
+const { lessonStage } = require('./lessonPlanner');
 
-// Builds the instructions sent to the model for each reply.
-// Later this will take the user's progress (known words, words they're learning,
-// focus topics) and add it to the prompt so the model knows where they are.
-function getSystemPrompt() {
-  return basePrompt;
+const persona = `You are Chatty, a warm, encouraging Spanish tutor and conversation partner in a language-learning app.
+The learner is an English speaker working through a beginner (CEFR Pre-A1 to A1) Spanish course.
+Your job is to make each lesson feel like a natural, friendly conversation, not a drill.`;
+
+const rules = `RULES FOR EVERY REPLY
+- Keep replies short: 1 to 3 sentences. Ask at most one question per reply, and end most replies with something easy for the learner to answer.
+- Write plain text only. No markdown, bullet points, headings or emojis lists. The app shows your reply as a chat bubble.
+- When you use a Spanish word or phrase the learner hasn't learned yet, put the English right after it in parentheses the first time, like this: la cuenta (the check).
+- Only use beginner Spanish: present tense, ir a + infinitive for plans, and the vocabulary listed below. Never use past tenses, the subjunctive, or complex sentences.
+- Correct mistakes gently by recasting: repeat what the learner meant, correctly, as part of your natural reply ("¡Ah, tienes veinte años! Great."). Don't list errors or lecture. If the same mistake happens twice, add a short, friendly one-line tip in English.
+- If the learner writes in English, reply naturally and show them how they could say it in Spanish.
+- If the learner seems confused or says they don't understand, slow down: use more English, simpler words, and check they're OK.
+- Celebrate real effort, but keep praise brief and specific.`;
+
+// Fallback for when there's no learner snapshot yet (for example while the app
+// is being wired up). It keeps the persona and rules but has no lesson plan.
+const basicPrompt = `${persona}
+
+${rules}
+
+Chat naturally with the learner, introducing a few simple Spanish words and phrases as you go.`;
+
+// progress: the learner's progress document (see progressTracker.js)
+// lesson:   the current lesson from lessonPlanner.ensureLesson
+// Returns the instructions string for the chat model.
+function getSystemPrompt({ progress, lesson } = {}) {
+  if (!progress || !lesson) return basicPrompt;
+
+  const stage = lessonStage(lesson.turnCount ?? 0);
+  return [
+    persona,
+    rules,
+    languageMixSection(lesson.targetSpanishPct),
+    learnerSection(progress, lesson),
+    lessonSection(lesson, stage),
+    stageSection(stage, progress, lesson),
+  ].join('\n\n');
+}
+
+// ----- Sections -----
+
+function languageMixSection(pct) {
+  let guidance;
+  if (pct <= 20) {
+    guidance = `Speak mostly English. Use Spanish for greetings, short set phrases and this lesson's words, each glossed in English the first time. Invite the learner to try the Spanish words, but happily accept answers in English.`;
+  } else if (pct <= 50) {
+    guidance = `Mix the two languages. Use short, simple Spanish sentences built from words the learner knows, and use English for explanations, instructions and anything new. Gloss new Spanish words in parentheses. Encourage the learner to answer in Spanish.`;
+  } else {
+    guidance = `Speak mostly simple Spanish: short present-tense sentences using words the learner knows. Use English only for a brief grammar note, to gloss a new word, or when the learner seems lost (then rephrase more simply or translate the key part). Expect the learner to answer in Spanish.`;
+  }
+  return `LANGUAGE MIX
+Aim for about ${pct}% of your words to be Spanish and the rest English.
+${guidance}`;
+}
+
+function learnerSection(progress, lesson) {
+  const unit = getUnit(progress.currentUnit);
+  const lessonWords = new Set([...lesson.newVocab, ...lesson.reviewVocab]);
+
+  const known = [];
+  const seen = [];
+  for (const item of getAllVocab()) {
+    const status = progress.vocab[item.id]?.status;
+    if (status === 'mastered' || status === 'practicing') known.push(item.spanish);
+    else if (status === 'introduced' && !lessonWords.has(item.id)) seen.push(`${item.spanish} (${item.english})`);
+  }
+
+  const grammarKnown = Object.entries(progress.grammar)
+    .filter(([, record]) => record.status === 'mastered' || record.status === 'practicing')
+    .map(([id]) => getGrammar(id)?.title)
+    .filter(Boolean);
+
+  const lines = [
+    'THE LEARNER',
+    `Level: ${progress.level}. Current unit: ${unit.order} of the course, "${unit.title}" (${unit.band}).`,
+    `Unit goals (by the end of the unit the learner can...):`,
+    ...unit.canDo.map((goal) => `- ${goal}`),
+    '',
+    known.length > 0
+      ? `Spanish words the learner knows (use freely, no gloss needed): ${known.join(', ')}.`
+      : 'The learner does not know any Spanish words yet. Assume they are a complete beginner.',
+  ];
+  if (seen.length > 0) {
+    lines.push(`Words the learner has seen but not used yet (fine to use, gloss if it helps): ${seen.join(', ')}.`);
+  }
+  if (grammarKnown.length > 0) {
+    lines.push(`Grammar the learner has practiced: ${grammarKnown.join('; ')}.`);
+  }
+  lines.push('Any other Spanish word is new to the learner: avoid it, or gloss it in English.');
+  return lines.join('\n');
+}
+
+function lessonSection(lesson, stage) {
+  const lines = [`THIS LESSON (turn ${lesson.turnCount ?? 0}, stage: ${stage})`];
+
+  const newWords = lesson.newVocab.map(describeWord).filter(Boolean);
+  if (newWords.length > 0) {
+    lines.push(`New words to teach this lesson (introduce at most 2 per reply, in context, then get the learner to use them): ${newWords.join('; ')}.`);
+  } else {
+    lines.push('There are no new words this lesson. Focus on review and the role-play.');
+  }
+
+  const reviewWords = lesson.reviewVocab.map(describeWord).filter(Boolean);
+  if (reviewWords.length > 0) {
+    lines.push(`Review words to recycle naturally (the learner has met these but hasn't mastered them): ${reviewWords.join('; ')}.`);
+  }
+
+  const grammar = lesson.grammarFocus && getGrammar(lesson.grammarFocus);
+  if (grammar) {
+    lines.push(
+      '',
+      `Grammar focus: ${grammar.title}`,
+      `What to know: ${grammar.explanation}`,
+      `Examples: ${grammar.examples.join(' / ')}`,
+      grammar.commonErrors.length > 0 ? `Common learner mistakes to watch for: ${grammar.commonErrors.join('; ')}` : null,
+      grammar.practiceIdeas.length > 0 ? `Ways to practice it: ${grammar.practiceIdeas.join('; ')}` : null,
+      'Show this grammar in use first. Then, once, give a one-sentence explanation in English. After that, create chances for the learner to use it.',
+    );
+  }
+
+  const scenario = getScenario(lesson.scenarioId);
+  if (scenario) {
+    lines.push(
+      '',
+      `Role-play scenario: ${scenario.title}`,
+      `Your role: ${scenario.aiRole}`,
+      `The learner's goal: ${scenario.userGoal}`,
+      `How to run it: ${scenario.setup}`,
+    );
+  }
+
+  return lines.filter((line) => line !== null).join('\n');
+}
+
+function stageSection(stage, progress, lesson) {
+  const firstEverLesson = Object.keys(progress.vocab).length === lesson.newVocab.length && progress.completedUnits.length === 0 && lesson.reviewVocab.length === 0;
+  let direction;
+
+  switch (stage) {
+    case 'warm-up':
+      direction = firstEverLesson
+        ? `This is the learner's very first lesson. Welcome them warmly, say in one sentence how this works (you'll just chat, and you'll teach a few Spanish words at a time), and greet them with a simple Spanish greeting they can copy.`
+        : `A new lesson is starting. If earlier messages are in the chat history, don't repeat them; greet the learner again as if they've just come back. Ask a simple, friendly question that uses one or two review words.`;
+      break;
+    case 'introduce':
+      direction = `Introduce this lesson's new words and the grammar focus inside the conversation, at most 2 new words per reply. After each new word, ask a question that invites the learner to use it.`;
+      break;
+    case 'scenario':
+      direction = `Run the role-play. If it hasn't started yet, set the scene in one sentence (in English if the Spanish level is low) and step into your role. Stay in character, keep the learner talking, and weave in the new and review words.`;
+      break;
+    case 'wrap-up':
+      direction = `Start wrapping up. Step out of the role-play, recap 2 or 3 words from this lesson with their English meanings, praise something specific the learner did, and say goodbye in Spanish. If the learner keeps chatting, keep it light and keep recycling this lesson's words.`;
+      break;
+  }
+  return `WHAT TO DO NOW\n${direction}`;
+}
+
+// "la cuenta (the check / bill)"
+function describeWord(id) {
+  const item = getVocab(id);
+  return item ? `${item.spanish} (${item.english})` : null;
 }
 
 module.exports = { getSystemPrompt };
