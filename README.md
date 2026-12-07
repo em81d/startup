@@ -128,9 +128,9 @@ For this deliverable I did the following. I checked the box `[x]` and added a de
 
 For this deliverable I did the following. I checked the box `[x]` and added a description for things I completed.
 
-- [ ] I completed the prerequisites for this deliverable (Simon deployed, GitHub link, Git commits)
-- [ ] **Backend listens for WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **Frontend makes WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **Data sent over WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **WebSocket data displayed** - I did not complete this part of the deliverable.
-- [ ] **Application is fully functional** - I did not complete this part of the deliverable.
+- [x] I completed the prerequisites for this deliverable (Simon deployed, GitHub link, Git commits)
+- [x] **Backend listens for WebSocket connection** - The backend websocket server listens for connections.
+- [x] **Frontend makes WebSocket connection** - The frontend chat component connects to the websocket server to upgrade the connection to websocket.
+- [x] **Data sent over WebSocket connection** - The user's audio is sent to Elevenlabs, which sends response audio back.
+- [x] **WebSocket data displayed** - Data is received as raw audio files played through the browser.
+- [x] **Application is fully functional** - My application is fully functional!
