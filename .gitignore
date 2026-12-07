@@ -6,3 +6,4 @@ dist/
 .vscode/
 IP.TXT
 dbConfig.json
+service/scripts/voiceSmokeTest.mp3
