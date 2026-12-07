@@ -105,7 +105,23 @@ apiRouter.post('/chat', verifyAuth, async (req, res) => {
     return;
   }
 
-  const email = req.user.email;
+  try {
+    res.send(await runChatTurn(req.user.email, text));
+  } catch (err) {
+    // Errors runChatTurn expects (like the model being down) carry a status code.
+    // Anything else is unexpected and goes to the default error handler.
+    if (!err.status) throw err;
+    res.status(err.status).send({ msg: err.message });
+  }
+});
+
+// Runs one chat turn: builds the prompt, gets the reply, grades the learner's message,
+// and saves everything. Text (POST /api/chat) and voice (WebSocket) both use this.
+// email: the logged-in user's email
+// text:  the learner's message (already trimmed and non-empty)
+// returns [myMessage, reply] without the email field, matching what GET /api/chat returns
+// throws an error with status 502 if the chat model fails
+async function runChatTurn(email, text) {
   const now = new Date();
   const [history, savedProgress] = await Promise.all([DB.getChat(email), loadProgress(email)]);
 
@@ -122,8 +138,9 @@ apiRouter.post('/chat', verifyAuth, async (req, res) => {
 
   if (replyResult.status === 'rejected') {
     console.error('Chat model error:', replyResult.reason?.message);
-    res.status(502).send({ msg: 'The chat model is unavailable right now' });
-    return;
+    const err = new Error('The chat model is unavailable right now');
+    err.status = 502;
+    throw err;
   }
 
   // Only save the messages once the model has replied, so a failed request
@@ -150,9 +167,9 @@ apiRouter.post('/chat', verifyAuth, async (req, res) => {
     console.error('Progress update error:', err.message);
   }
 
-  // Send the messages without the email field, matching what GET /api/chat returns
-  res.send([myMessage, reply]);
-});
+  // Return the messages without the email field, matching what GET /api/chat returns
+  return [myMessage, reply];
+}
 
 // Returns the user's progress, creating it if they don't have any yet or still have
 // progress from before the curriculum existed (or from an older curriculum version)
