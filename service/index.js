@@ -13,6 +13,7 @@ const {
   toVocabLists,
 } = require('./progressTracker');
 const DB = require('./database.js');
+const { attachVoiceSocket } = require('./voiceSocket');
 const app = express();
 
 const authCookieName = 'token';
@@ -237,9 +238,12 @@ app.use(function (err, req, res, next) {
 // Only start the server when this file is run directly (node index.js).
 // Tests import the app instead, so they can send requests without opening a port.
 if (require.main === module) {
-  app.listen(port, () => {
+  const server = app.listen(port, () => {
     console.log(`Listening on port ${port}`);
   });
+
+  // Voice chat runs over a WebSocket on the same port (ws://<host>/ws/voice)
+  attachVoiceSocket(server, runChatTurn);
 }
 
 module.exports = app;
