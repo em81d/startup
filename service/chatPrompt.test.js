@@ -88,10 +88,53 @@ test.each([
   [1, 'Keep the warm-up going'],
   [3, 'Introduce this lesson\'s new words'],
   [8, 'Run the role-play'],
-  [16, 'Start wrapping up'],
+  [16, 'The lesson is nearly done'],
 ])('turn %i gets the right stage direction', (turnCount, direction) => {
   const prompt = getSystemPrompt(setup(() => {}, turnCount));
   expect(prompt).toContain(direction);
+});
+
+test('every reply is told to end with a clear next step', () => {
+  expect(getSystemPrompt(setup())).toContain('Always end your reply with one clear next step');
+  expect(getSystemPrompt()).toContain('Always end your reply with one clear next step');
+});
+
+test('a returning learner is told clearly that a new lesson is starting', () => {
+  const prompt = getSystemPrompt(setup((p) => { p.vocab.hola = record('practicing'); }));
+  expect(prompt).toContain('New lesson!');
+});
+
+describe('ending a lesson', () => {
+  const FINISHED = 'Lesson finished! Type or say anything to start a new lesson.';
+
+  // A lesson at the given turn where the learner has used the new words in `used`
+  function lessonAt(turnCount, used) {
+    const { progress, lesson } = setup(() => {}, turnCount);
+    for (const id of used(lesson.newVocab)) progress.vocab[id] = record('practicing');
+    return { progress, lesson };
+  }
+
+  test('wrap-up names the new words the learner still needs to use, and does not say goodbye', () => {
+    const { progress, lesson } = lessonAt(17, (words) => words.slice(1));
+    const prompt = getSystemPrompt({ progress, lesson });
+    expect(prompt).toContain('They haven\'t used these yet: hola (hello).');
+    expect(prompt).not.toContain(FINISHED);
+  });
+
+  test('the last reply, once every new word is used, announces the lesson is finished', () => {
+    const prompt = getSystemPrompt(lessonAt(17, (words) => words));
+    expect(prompt).toContain('This is your LAST reply of this lesson');
+    expect(prompt).toContain(FINISHED);
+  });
+
+  test('the last reply before the hard limit announces it even with words left over', () => {
+    const prompt = getSystemPrompt(lessonAt(29, () => []));
+    expect(prompt).toContain(FINISHED);
+  });
+
+  test('a lesson that is not about to end never announces it', () => {
+    expect(getSystemPrompt(lessonAt(10, (words) => words))).not.toContain(FINISHED);
+  });
 });
 
 test('handles a lesson with no new words and no grammar focus', () => {

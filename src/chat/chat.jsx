@@ -213,6 +213,7 @@ function VoiceControls({ onMessages, onError }) {
       ws.close();
       if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
       streamRef.current?.getTracks().forEach((track) => track.stop()); // turns the mic light off
+      streamRef.current = null;
       stopReply();
     };
   }, []);

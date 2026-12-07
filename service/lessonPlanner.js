@@ -67,12 +67,28 @@ function shouldEndLesson(progress, lesson, now) {
   // The learner just finished the unit, so move on to the new unit's material
   if (lesson.unitId !== progress.currentUnit) return true;
 
-  const turns = lesson.turnCount ?? 0;
+  return lessonHasRunItsCourse(progress, lesson, lesson.turnCount ?? 0);
+}
+
+// The turn-based part of shouldEndLesson: has a lesson with this many turns done its job?
+function lessonHasRunItsCourse(progress, lesson, turns) {
   if (turns >= LESSON_HARD_MAX_TURNS) return true;
-  if (turns >= LESSON_MAX_TURNS) {
-    return lesson.newVocab.every((id) => ['practicing', 'mastered'].includes(progress.vocab[id]?.status));
-  }
+  if (turns >= LESSON_MAX_TURNS) return unpracticedNewVocab(progress, lesson).length === 0;
   return false;
+}
+
+// This lesson's new words the learner hasn't used yet
+function unpracticedNewVocab(progress, lesson) {
+  return lesson.newVocab.filter((id) => !['practicing', 'mastered'].includes(progress.vocab[id]?.status));
+}
+
+// True if the reply being written now is the lesson's last one, because the learner's next
+// message will start a new lesson. chatPrompt uses it to have the tutor say the lesson is done.
+// (A word's status never drops below 'practicing' once used, so this can't be undone by
+// grading the current turn. It can miss a lesson that ends because this turn finished the
+// unit, or because the learner leaves for 2 hours; then the next lesson's greeting says so.)
+function isFinalTurn(progress, lesson) {
+  return lessonHasRunItsCourse(progress, lesson, (lesson.turnCount ?? 0) + 1);
 }
 
 // ----- Building a lesson -----
@@ -187,5 +203,7 @@ module.exports = {
   MAX_REVIEW_WORDS,
   ensureLesson,
   lessonStage,
+  isFinalTurn,
+  unpracticedNewVocab,
   adjustSpanishPct,
 };

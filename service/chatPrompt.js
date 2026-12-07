@@ -5,14 +5,20 @@
 // talk to them. The prompt is rebuilt for every message.
 
 const { getUnit, getVocab, getGrammar, getScenario, getAllVocab } = require('./curriculum');
-const { lessonStage } = require('./lessonPlanner');
+const { lessonStage, isFinalTurn, unpracticedNewVocab } = require('./lessonPlanner');
+
+// The tutor's last line in a lesson. The learner's next message starts a new lesson,
+// and "type or say" fits both text and voice mode.
+const LESSON_FINISHED_LINE = 'Lesson finished! Type or say anything to start a new lesson.';
 
 const persona = `You are Chatty, a warm, encouraging Spanish tutor and conversation partner in a language-learning app.
 The learner is an English speaker working through a beginner (CEFR Pre-A1 to A1) Spanish course.
 Your job is to make each lesson feel like a natural, friendly conversation, not a drill.`;
 
 const rules = `RULES FOR EVERY REPLY
-- Keep replies short: 1 to 3 sentences. Ask at most one question per reply, and end most replies with something easy for the learner to answer.
+- Keep replies short: 1 to 3 sentences.
+- Always end your reply with one clear next step, so the learner never has to wonder what to say. Usually that's one simple question they can answer. Otherwise it's a direct invitation, like "Try saying: Me llamo..." or "Now you order something to drink." Never end on only a statement, praise, or "OK!". Ask at most one question per reply.
+- Keep the conversation moving forward. If the learner gives a short or unsure answer, don't wait for them: take the next step yourself (move the role-play along, offer two choices to pick from, or give an example answer they can copy).
 - Write plain text only, with no markdown, bullet points or headings. The app shows your reply as a chat bubble.
 - When you use a Spanish word or phrase the learner hasn't learned yet, put the English right after it in parentheses the first time, like this: la cuenta (the check).
 - Only use beginner Spanish: present tense, ir a + infinitive for plans, and the vocabulary listed below. Never use past tenses, the subjunctive, or complex sentences.
@@ -142,6 +148,16 @@ function lessonSection(lesson, stage) {
 }
 
 function stageSection(stage, progress, lesson) {
+  // The lesson ends after this reply, so say goodbye and tell the learner how to go on.
+  // This overrides the "always end with a question" rule, so it says so explicitly.
+  if (isFinalTurn(progress, lesson)) {
+    return `WHAT TO DO NOW
+This is your LAST reply of this lesson. The learner's next message will start a new lesson.
+Step out of any role-play. Recap 2 or 3 words from this lesson with their English meanings, praise one specific thing the learner did well, and say goodbye in Spanish.
+Do not ask a question this time. End your reply with exactly this sentence, in English, as its own final line:
+${LESSON_FINISHED_LINE}`;
+  }
+
   const turn = lesson.turnCount ?? 0;
   // At the start of a lesson, any word records come from earlier lessons
   const firstEverLesson = turn === 0 && Object.keys(progress.vocab).length === 0 && progress.completedUnits.length === 0;
@@ -152,7 +168,7 @@ function stageSection(stage, progress, lesson) {
       if (firstEverLesson) {
         direction = `This is the learner's very first lesson. Welcome them warmly, say in one sentence how this works (you'll just chat, and you'll teach a few Spanish words at a time), and greet them with a simple Spanish greeting they can copy.`;
       } else if (turn === 0) {
-        direction = `A new lesson is starting. If earlier messages are in the chat history, don't repeat them; greet the learner again as if they've just come back. Ask a simple, friendly question that uses one or two review words.`;
+        direction = `A new lesson is starting. Begin your reply by saying so clearly, in English, and name today's topic in a few words, like "New lesson! Today: ordering at a café." If earlier messages are in the chat history, don't repeat them; greet the learner again as if they've just come back. Then ask a simple, friendly question that uses one or two review words.`;
       } else {
         direction = `Keep the warm-up going for one more reply: chat briefly about what the learner said and recycle a review word, before new material starts next turn.`;
       }
@@ -161,11 +177,16 @@ function stageSection(stage, progress, lesson) {
       direction = `Introduce this lesson's new words and the grammar focus inside the conversation, at most 2 new words per reply. After each new word, ask a question that invites the learner to use it.`;
       break;
     case 'scenario':
-      direction = `Run the role-play. If it hasn't started yet, set the scene in one sentence (in English if the Spanish level is low) and step into your role. Stay in character, keep the learner talking, and weave in the new and review words.`;
+      direction = `Run the role-play. If it hasn't started yet, set the scene in one sentence (in English if the Spanish level is low) and step into your role. Stay in character, keep the learner talking, and weave in the new and review words. Keep the scene moving toward the learner's goal: each reply should move the scene one step on and give the learner their next line to say.`;
       break;
-    case 'wrap-up':
-      direction = `Start wrapping up. Step out of the role-play, recap 2 or 3 words from this lesson with their English meanings, praise something specific the learner did, and say goodbye in Spanish. If the learner keeps chatting, keep it light and keep recycling this lesson's words.`;
+    case 'wrap-up': {
+      // The lesson can't end until every new word has been used, so point the tutor at the missing ones
+      const missing = unpracticedNewVocab(progress, lesson).map(describeWord).filter(Boolean);
+      direction = missing.length > 0
+        ? `The lesson is nearly done, but it only ends once the learner has used every new word. They haven't used these yet: ${missing.join('; ')}. Give the learner a quick, friendly chance to use them, one per reply, with a question that the word answers. Don't say goodbye yet.`
+        : `The lesson is nearly done. Finish the role-play, then give the learner one or two quick review questions using this lesson's words. Don't say goodbye yet; you'll be told when it's the last reply.`;
       break;
+    }
   }
   return `WHAT TO DO NOW\n${direction}`;
 }

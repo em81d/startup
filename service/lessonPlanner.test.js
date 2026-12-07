@@ -12,6 +12,7 @@ const {
   MAX_REVIEW_WORDS,
   ensureLesson,
   lessonStage,
+  isFinalTurn,
   adjustSpanishPct,
 } = require('./lessonPlanner');
 
@@ -201,6 +202,23 @@ describe('ensureLesson: continuing or ending a lesson', () => {
 
   test('always ends at the hard turn limit', () => {
     expect(ensureLesson(withLesson({ turnCount: LESSON_HARD_MAX_TURNS }), NOW).isNew).toBe(true);
+  });
+
+  test('isFinalTurn is true exactly when the next message would start a new lesson', () => {
+    // Every new word used: the reply at turn MAX-1 is the last one
+    const practiced = withLesson({ turnCount: LESSON_MAX_TURNS - 2 });
+    practiced.vocab.hola = record('practicing');
+    practiced.vocab.adios = record('mastered');
+    expect(isFinalTurn(practiced, practiced.currentLesson)).toBe(false);
+    practiced.currentLesson.turnCount = LESSON_MAX_TURNS - 1;
+    expect(isFinalTurn(practiced, practiced.currentLesson)).toBe(true);
+
+    // A new word still unused: not the last reply until the hard limit
+    const unpracticed = withLesson({ turnCount: LESSON_MAX_TURNS - 1 });
+    unpracticed.vocab.hola = record('practicing');
+    expect(isFinalTurn(unpracticed, unpracticed.currentLesson)).toBe(false);
+    unpracticed.currentLesson.turnCount = LESSON_HARD_MAX_TURNS - 1;
+    expect(isFinalTurn(unpracticed, unpracticed.currentLesson)).toBe(true);
   });
 
   test('the ended lesson\'s untaught words count as introduced and become review words', () => {
