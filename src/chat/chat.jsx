@@ -39,7 +39,13 @@ function ChatWindow() {
   const [sendError, setSendError] = React.useState('');
   const [draft, setDraft] = React.useState('');
   const [sending, setSending] = React.useState(false);
+  const [mode, setMode] = React.useState('text'); // 'text' or 'voice'
   const scrollRef = React.useRef(null);
+
+  function changeMode(newMode) {
+    setMode(newMode);
+    setSendError(''); // an error from the other mode no longer applies
+  }
 
   // Load this user's chat history from the service when the page opens
   React.useEffect(() => {
@@ -90,6 +96,8 @@ function ChatWindow() {
 
   return (
     <section className="card min-w-0 flex-1">
+      <ModeToggle mode={mode} onChange={changeMode} />
+
       <div className="chat-window" ref={scrollRef}>
         {allMessages.map((message) => (
           <div key={message.id} className={message.from === 'me' ? 'bubble bubble-me' : 'bubble bubble-them'}>
@@ -100,20 +108,61 @@ function ChatWindow() {
         {loadError && <p className="text-sm text-red-600">Couldn't load your messages: {loadError}</p>}
       </div>
 
-      <form className="mt-4 flex gap-3" onSubmit={handleSubmit}>
-        <input
-          className="field-input"
-          type="text"
-          aria-label="Message"
-          placeholder="Type a message..."
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-        />
-        <button className="btn" type="submit" disabled={sending}>
-          {sending ? 'Sending...' : 'Send'}
-        </button>
-      </form>
+      {/* Same messages in both modes; only the way you send one changes */}
+      {mode === 'text' ? (
+        <form className="mt-4 flex gap-3" onSubmit={handleSubmit}>
+          <input
+            className="field-input"
+            type="text"
+            aria-label="Message"
+            placeholder="Type a message..."
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button className="btn" type="submit" disabled={sending}>
+            {sending ? 'Sending...' : 'Send'}
+          </button>
+        </form>
+      ) : (
+        <VoiceControls />
+      )}
       {sendError && <p className="mt-2 text-sm text-red-600">{sendError}</p>}
     </section>
+  );
+}
+
+// Two buttons that act like a switch. aria-pressed tells screen readers which one is on.
+function ModeToggle({ mode, onChange }) {
+  const options = [
+    { value: 'text', label: 'Text' },
+    { value: 'voice', label: 'Voice' },
+  ];
+
+  return (
+    <div className="mode-toggle mb-4" role="group" aria-label="Chat mode">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className={mode === option.value ? 'mode-option mode-option-active' : 'mode-option'}
+          aria-pressed={mode === option.value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Placeholder for push-to-talk. Step 5 connects it to the voice WebSocket.
+function VoiceControls() {
+  return (
+    <div className="mt-4 flex items-center gap-4">
+      <button className="btn" type="button" disabled>
+        Hold to talk
+      </button>
+      <p className="text-sm text-mist-600">Voice mode is coming soon.</p>
+    </div>
   );
 }

@@ -164,6 +164,19 @@
     @apply self-start rounded-bl-sm bg-accent-2 text-mist-900;
   }
 
+  /* Text | Voice switch: a pill with the active option filled in */
+  .mode-toggle {
+    @apply inline-flex rounded-lg border border-mist-300 bg-mist-100 p-1;
+  }
+
+  .mode-option {
+    @apply cursor-pointer rounded-md px-4 py-1.5 text-sm font-medium text-mist-600 transition-colors hover:text-mist-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
+  }
+
+  .mode-option-active {
+    @apply bg-white text-accent shadow-sm hover:text-accent;
+  }
+
   /* ---- Footer ---- */
   .site-footer {
     @apply mt-auto border-t border-mist-200 bg-mist-100 text-mist-600;
