@@ -124,7 +124,10 @@ function ChatWindow() {
           </button>
         </form>
       ) : (
-        <VoiceControls />
+        <VoiceControls
+          onMessages={(newMessages) => setMessages((prev) => [...prev, ...newMessages])}
+          onError={setSendError}
+        />
       )}
       {sendError && <p className="mt-2 text-sm text-red-600">{sendError}</p>}
     </section>
@@ -155,14 +158,181 @@ function ModeToggle({ mode, onChange }) {
   );
 }
 
-// Placeholder for push-to-talk. Step 5 connects it to the voice WebSocket.
-function VoiceControls() {
+// Recordings shorter than this are treated as an accidental tap and not sent
+const MIN_RECORDING_MS = 300;
+
+// Push-to-talk voice chat over the /ws/voice WebSocket (see service/voiceSocket.js).
+// This component only exists while voice mode is on, so the connection opens when you
+// switch to Voice and closes when you switch back.
+// onMessages(messages): called with [myMessage, reply] once the server has saved the turn
+// onError(text):        shows an error under the chat ('' clears it)
+function VoiceControls({ onMessages, onError }) {
+  // connecting -> ready -> recording -> thinking -> speaking -> ready  (or closed)
+  const [status, setStatus] = React.useState('connecting');
+  const [heard, setHeard] = React.useState(''); // what ElevenLabs heard you say, while waiting for the reply
+
+  // Refs hold things that must survive re-renders but shouldn't cause one
+  const wsRef = React.useRef(null);
+  const streamRef = React.useRef(null); // the microphone, kept open after the first press
+  const recorderRef = React.useRef(null);
+  const audioRef = React.useRef(null); // the reply that is playing
+  const holdingRef = React.useRef(false); // is the button held down right now?
+
+  // Open the WebSocket when voice mode starts, and clean everything up when it ends.
+  // The handlers only call state setters, which never change, so setting them up once is safe.
+  React.useEffect(() => {
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${protocol}://${window.location.host}/ws/voice`);
+    wsRef.current = ws;
+
+    ws.onopen = () => setStatus('ready');
+    ws.onclose = () => setStatus('closed');
+
+    ws.onmessage = (event) => {
+      // Binary frames arrive as a Blob: that's the spoken reply
+      if (event.data instanceof Blob) {
+        playReply(event.data);
+        return;
+      }
+
+      const message = JSON.parse(event.data);
+      if (message.type === 'transcript') {
+        setHeard(message.text);
+      } else if (message.type === 'messages') {
+        setHeard('');
+        onMessages(message.messages); // stay 'thinking' until the audio arrives
+      } else if (message.type === 'error') {
+        setHeard('');
+        onError(message.msg);
+        setStatus('ready');
+      }
+    };
+
+    return () => {
+      ws.onclose = null; // we're closing on purpose, so don't show "disconnected"
+      ws.close();
+      if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+      streamRef.current?.getTracks().forEach((track) => track.stop()); // turns the mic light off
+      stopReply();
+    };
+  }, []);
+
+  function playReply(blob) {
+    stopReply();
+    const url = URL.createObjectURL(blob); // a temporary URL pointing at the mp3 in memory
+    const audio = new Audio(url);
+    audioRef.current = audio;
+
+    const finish = () => {
+      URL.revokeObjectURL(url); // free the memory
+      if (audioRef.current === audio) {
+        audioRef.current = null;
+        setStatus('ready');
+      }
+    };
+    audio.onended = finish;
+    audio.onerror = finish;
+
+    setStatus('speaking');
+    audio.play().catch(finish); // e.g. the browser blocked autoplay
+  }
+
+  function stopReply() {
+    if (!audioRef.current) return;
+    audioRef.current.onended = null;
+    audioRef.current.pause();
+    audioRef.current = null;
+  }
+
+  async function startRecording() {
+    // You can talk while the tutor is speaking; it stops the reply
+    if (status !== 'ready' && status !== 'speaking') return;
+    holdingRef.current = true;
+    stopReply();
+    onError('');
+
+    // Ask for the microphone the first time, then reuse it
+    if (!streamRef.current) {
+      try {
+        streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        onError('Voice mode needs microphone access. Allow it in your browser and try again.');
+        setStatus('ready');
+        return;
+      }
+    }
+    // The button may have been released while the permission prompt was open
+    if (!holdingRef.current) {
+      setStatus('ready');
+      return;
+    }
+
+    const recorder = new MediaRecorder(streamRef.current);
+    const chunks = [];
+    const startedAt = Date.now();
+
+    recorder.ondataavailable = (event) => chunks.push(event.data);
+    recorder.onstop = () => {
+      const ws = wsRef.current;
+      if (Date.now() - startedAt < MIN_RECORDING_MS || ws.readyState !== WebSocket.OPEN) {
+        setStatus(ws.readyState === WebSocket.OPEN ? 'ready' : 'closed');
+        return;
+      }
+      ws.send(new Blob(chunks, { type: recorder.mimeType })); // sent as a binary frame
+      setStatus('thinking');
+    };
+
+    recorderRef.current = recorder;
+    recorder.start();
+    setStatus('recording');
+  }
+
+  function stopRecording() {
+    holdingRef.current = false;
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop(); // fires onstop above
+  }
+
+  const hints = {
+    connecting: 'Connecting...',
+    ready: 'Hold the button and speak. Release to send.',
+    recording: 'Listening...',
+    thinking: heard ? `You said: "${heard}"` : 'Thinking...',
+    speaking: 'Speaking... (hold the button to interrupt)',
+    closed: 'Voice disconnected. Switch to Text and back to Voice to reconnect.',
+  };
+  const canPress = status === 'ready' || status === 'recording' || status === 'speaking';
+
   return (
     <div className="mt-4 flex items-center gap-4">
-      <button className="btn" type="button" disabled>
-        Hold to talk
+      <button
+        className="btn touch-none select-none"
+        type="button"
+        disabled={!canPress}
+        // Pointer events cover mouse, touch and pen. Capturing the pointer means we still
+        // get pointerup if the finger slides off the button.
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          startRecording();
+        }}
+        onPointerUp={stopRecording}
+        onPointerCancel={stopRecording}
+        // Keyboard users hold Space instead (e.repeat ignores the key's auto-repeat)
+        onKeyDown={(e) => {
+          if (e.key === ' ' && !e.repeat) {
+            e.preventDefault();
+            startRecording();
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === ' ') stopRecording();
+        }}
+        onContextMenu={(e) => e.preventDefault()} // long-press on phones would open a menu
+      >
+        {status === 'recording' ? 'Release to send' : 'Hold to talk'}
       </button>
-      <p className="text-sm text-mist-600">Voice mode is coming soon.</p>
+      <p className="text-sm text-mist-600" aria-live="polite">
+        {hints[status]}
+      </p>
     </div>
   );
 }
